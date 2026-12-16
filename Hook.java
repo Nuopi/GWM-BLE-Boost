@@ -106,16 +106,19 @@ public class Hook implements IXposedHookLoadPackage {
     static final String ACT_SETCFG = "com.nuopi.gwmhook.SET_CFG";
     static final String MOD_PKG = "com.nuopi.gwmhook";
 
+    private static final java.util.concurrent.atomic.AtomicBoolean installed = new java.util.concurrent.atomic.AtomicBoolean();
+    private static final java.util.concurrent.atomic.AtomicBoolean watchdogStarted = new java.util.concurrent.atomic.AtomicBoolean();
+
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
-        if (lpparam == null || !TARGET.equals(lpparam.packageName)) return;
+        if (lpparam == null || !TARGET.equals(lpparam.packageName)
+                || !TARGET.equals(lpparam.processName) || !installed.compareAndSet(false, true)) return;
 
         log("==== 模块注入 process=" + lpparam.processName + " ====");
         hookConnectGatt(lpparam.classLoader);
         hookScan(lpparam.classLoader);
         hookTabBar(lpparam.classLoader);
         hookActivity(lpparam.classLoader);
-        startWatchdog();
         log("注入完成：connectGatt 已接管，前台重试=" + retryEnabled);
     }
 
@@ -201,6 +204,14 @@ public class Hook implements IXposedHookLoadPackage {
         ScanCbProxy(ScanCallback orig) { this.o = orig; }
 
         void note(ScanResult r) {
+            // Diagnostics must never prevent delivery to the original callback.
+            try { record(r); }
+            catch (RuntimeException e) {
+                if (scanResults <= 5) log("跳过扫描诊断 " + e.getClass().getSimpleName());
+            }
+        }
+
+        void record(ScanResult r) {
             if (r == null) return;
             scanResults++;
             String addr = r.getDevice() == null ? "?" : r.getDevice().getAddress();
@@ -1272,14 +1283,24 @@ public class Hook implements IXposedHookLoadPackage {
                             appCtx = ((Activity) param.thisObject).getApplicationContext();
                         }
                     } catch (Throwable ignored) { }
+                    if (watchdogStarted.compareAndSet(false, true)) {
+                        try { startWatchdog(); }
+                        catch (RuntimeException e) {
+                            watchdogStarted.set(false);
+                            log("启动重试线程失败 " + e);
+                        }
+                    }
                     resumed++;
                     log("App 进入前台（resumed=" + resumed + "）");
                     ensureBridge();
                     final Activity act = (Activity) param.thisObject;
                     act.getWindow().getDecorView().postDelayed(new Runnable() {
                         public void run() {
-                            if (dumpTab) dumpTabTree(act);
-                            if (tabPill || tabRail) styleTabBar(act);
+                            if (act.isFinishing() || act.isDestroyed()) return;
+                            try {
+                                if (dumpTab) dumpTabTree(act);
+                                if (tabPill || tabRail) styleTabBar(act);
+                            } catch (RuntimeException e) { log("导航栏初始化失败 " + e); }
                         }
                     }, 700);
                 }

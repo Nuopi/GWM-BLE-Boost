@@ -92,7 +92,7 @@ public class ModuleActivity extends Activity {
         try {
             current = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (android.content.pm.PackageManager.NameNotFoundException e) {
-            current = "1.3";
+            current = "1.3.1";
         }
         root.addView(topBar());
 
@@ -131,17 +131,13 @@ public class ModuleActivity extends Activity {
         dg.addView(tvDiag);
         ctl.addView(dg);
 
-        // 扫码
-        ctl.addView(header("扫码 · 看车在不在广播"));
-        btnScan = btn("扫一次", 0xFF33691E, new Runnable() {
-            public void run() {
-                if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != 0) {
-                    runOnUiThread(() -> ensurePerms());
-                    return;
-                }
-                try { doScanCar(); } catch (SecurityException e) { toast("请授予附近设备和定位权限"); }
-            }
-        });
+        ctl.addView(header("扫描 · 附近的 GWM 广播"));
+        permissionState = text("", 12f, 0xFF80CBC4);
+        permissionState.setPadding(dp(14), dp(4), dp(14), dp(6));
+        permissionState.setOnClickListener(v -> openSettings());
+        ctl.addView(permissionState);
+        btnScan = btn("扫一次", 0xFF33691E, () -> {});
+        btnScan.setOnClickListener(v -> scanOrAsk());
         ctl.addView(row(btnScan));
         ctl.addView(sliderRow("扫描时长", barScan = new SeekBar(this), 1, 30, scanMs / 1000, 0));
         lblScan = lastLabel;
@@ -312,6 +308,7 @@ public class ModuleActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        showPermissions();
         try {
             if (Build.VERSION.SDK_INT >= 33)
                 registerReceiver(rx, new IntentFilter(ACT_RESP), Context.RECEIVER_EXPORTED);
@@ -478,70 +475,130 @@ public class ModuleActivity extends Activity {
 
     // ---------- 自己扫车（不依赖长城 App） ----------
 
-    void ensurePerms() {
-        try {
-            if (Build.VERSION.SDK_INT >= 23
-                    && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != 0) {
-                requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, 2001);
-            }
-        } catch (Throwable ignored) { }
+    private TextView permissionState;
+    private static final int ASK_SCAN = 2001;
+    private ScanCallback runningScan;
+    private BluetoothLeScanner scanner;
+    private final Runnable endScan = () -> finishScan(null);
+    private int seen;
+    private long started, first;
+
+    private boolean granted(String permission) {
+        return checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
 
-    void doScanCar() {
-        final int dur = scanMs;
-        final BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
-        if (a == null || !a.isEnabled()) { toast("蓝牙未开启"); return; }
-        final BluetoothLeScanner sc = a.getBluetoothLeScanner();
-        if (sc == null) { toast("无扫描权限：请在系统设置里给本应用「附近的设备」权限"); return; }
+    private String[] requiredPermissions() {
+        return Build.VERSION.SDK_INT >= 31
+                ? new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT}
+                : new String[]{Manifest.permission.ACCESS_FINE_LOCATION};
+    }
 
-        final long t = System.currentTimeMillis();
-        final int[] cnt = new int[]{0};
-        final int[] first = new int[]{-1};
-        final StringBuilder names = new StringBuilder();
+    private void showPermissions() {
+        String[] permissions = requiredPermissions();
+        StringBuilder line = new StringBuilder();
+        for (int i = 0; i < permissions.length; i++) {
+            line.append(permissions.length == 1 ? "定位" : i == 0 ? "扫描" : "连接")
+                    .append(granted(permissions[i]) ? "已允许  " : "未允许  ");
+        }
+        permissionState.setText(line.append("· 点此设置"));
+    }
 
-        ScanCallback cb = new ScanCallback() {
-            public void onScanResult(int type, ScanResult r) {
-                BluetoothDevice d = r.getDevice();
-                if (d == null) return;
-                String nm;
-                try {
-                    nm = r.getScanRecord() == null ? null : r.getScanRecord().getDeviceName();
-                    if (nm == null) nm = d.getName();
-                } catch (SecurityException denied) { return; }
-                if (nm == null || !nm.startsWith("GWM")) return;
-                cnt[0]++;
-                if (first[0] < 0) first[0] = (int) (System.currentTimeMillis() - t);
-
-                if (names.length() < 400) names.append(nm == null ? "?" : nm).append(" ");
-            }
-            public void onScanFailed(int e) { toast("扫描失败 code=" + e); }
-        };
-        List<ScanFilter> f = new ArrayList<ScanFilter>();
-
-        ScanSettings st = new ScanSettings.Builder()
-                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).setReportDelay(0).build();
+    private void openSettings() {
         try {
-            sc.startScan(f, st, cb);
-        } catch (Throwable e) {
-            toast("无法开始扫描: " + e);
+            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", getPackageName(), null)));
+        } catch (RuntimeException e) { toast("请打开系统设置中的应用权限"); }
+    }
+
+    private void scanOrAsk() {
+        if (runningScan != null) return;
+        showPermissions();
+        List<String> missing = new ArrayList<>();
+        for (String permission : requiredPermissions())
+            if (!granted(permission)) missing.add(permission);
+        if (!missing.isEmpty()) {
+            requestPermissions(missing.toArray(new String[0]), ASK_SCAN);
             return;
         }
-        runOnUiThread(new Runnable() {
-            public void run() { tvDiag.setText("正在扫描 " + (dur / 1000) + " 秒…"); }
-        });
-        sleep(dur);
-        try { sc.stopScan(cb); } catch (Throwable ignored) { }
+        startScan();
+    }
 
-        final String msg;
-        if (cnt[0] == 0) {
-            msg = "扫了 " + (dur / 1000) + " 秒，未发现 GWM 广播，请检查距离和权限";
-        } else {
-            msg = "扫到车 " + cnt[0] + " 次，首次 " + first[0] + " ms → 检测到附近 GWM 广播";
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(code, permissions, grants);
+        if (code != ASK_SCAN || isFinishing() || isDestroyed()) return;
+        showPermissions();
+        for (String permission : requiredPermissions()) {
+            if (!granted(permission)) {
+                scanError(Build.VERSION.SDK_INT >= 31 ? "请允许附近的设备" : "请允许定位");
+                return;
+            }
         }
-        runOnUiThread(new Runnable() {
-            public void run() { tvDiag.setText("诊断: " + msg); }
-        });
-        toast(msg);
+        if (grants.length > 0 && runningScan == null) startScan();
+    }
+
+    private void scanError(String reason) {
+        showPermissions();
+        String message = reason + "，点权限状态可打开设置";
+        if (runningScan != null) finishScan(message);
+        else {
+            tvDiag.setText(message);
+            toast(message);
+        }
+    }
+
+    private void startScan() {
+        try {
+            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+            if (adapter == null || !adapter.isEnabled()) { toast("蓝牙未开启"); return; }
+            scanner = adapter.getBluetoothLeScanner();
+            if (scanner == null) { toast("蓝牙扫描暂不可用"); return; }
+            seen = 0;
+            started = android.os.SystemClock.elapsedRealtime();
+            runningScan = new ScanCallback() {
+                @Override public void onScanResult(int type, ScanResult result) {
+                    if (runningScan != this || result == null) return;
+                    try {
+                        String name = result.getScanRecord() == null ? null : result.getScanRecord().getDeviceName();
+                        if (name == null && result.getDevice() != null) name = result.getDevice().getName();
+                        if (name != null && name.startsWith("GWM") && seen++ == 0)
+                            first = android.os.SystemClock.elapsedRealtime() - started;
+                    } catch (SecurityException e) { scanError("系统拒绝读取设备名称"); }
+                }
+                @Override public void onScanFailed(int code) {
+                    if (runningScan == this) finishScan("扫描失败，错误码 " + code);
+                }
+            };
+            btnScan.setEnabled(false);
+            tvDiag.setText("正在扫描 " + scanMs / 1000 + " 秒…");
+            scanner.startScan(null, new ScanSettings.Builder()
+                    .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), runningScan);
+            if (runningScan != null) btnScan.postDelayed(endScan, scanMs);
+        } catch (SecurityException e) {
+            scanError("系统拒绝蓝牙扫描，请核对扫描与连接权限");
+        } catch (RuntimeException e) {
+            if (runningScan != null) finishScan("无法启动扫描：" + e.getClass().getSimpleName());
+            else toast("蓝牙暂不可用");
+        }
+    }
+
+    private void finishScan(String error) {
+        ScanCallback callback = runningScan;
+        if (callback == null) return;
+        runningScan = null;
+        btnScan.removeCallbacks(endScan);
+        try { scanner.stopScan(callback); } catch (RuntimeException ignored) { }
+        scanner = null;
+        btnScan.setEnabled(true);
+        if (isFinishing() || isDestroyed()) return;
+        String message = error != null ? error : seen == 0 ? "未发现 GWM 广播，请检查距离和权限"
+                : "发现 GWM 广播 " + seen + " 次，首次 " + first + " ms";
+        tvDiag.setText("诊断: " + message);
+        toast(message);
+    }
+
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        finishScan("扫描已停止");
     }
 
     // ---------- 配置下发 ----------

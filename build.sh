@@ -24,7 +24,7 @@ cp xposed_init build/assets
 echo "== 4/5 打包资源 + assets =="
 "$BT/aapt2" link -o build/base.apk -I "$AJ" \
       --manifest AndroidManifest.xml -A build/assets \
-      --min-sdk-version 26 --target-sdk-version 29
+      --min-sdk-version 26 --target-sdk-version 34
 ( cd build/dex && zip -q -u ../base.apk classes.dex )
 
 echo "== 5/5 对齐 + 签名 =="
