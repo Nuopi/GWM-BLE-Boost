@@ -1,19 +1,29 @@
 # GWM 蓝牙加速
 
-适用于长城汽车 Android 客户端的非官方 Xposed 模块。仅在 com.gwm.fusion 主进程内，将常用 BluetoothDevice.connectGatt 重载的 autoConnect 从 true 改为 false，尝试立即连接。保留原始回调，不接管扫描、重试或界面。实际连接表现取决于设备、距离和客户端版本。
+适用于长城汽车 Android 客户端的非官方 Xposed 模块。[下载最新 APK](https://github.com/Nuopi/GWM-BLE-Boost/releases/latest)
+
+## v1.3 完整版
+
+- 恢复状态面板、蓝牙扫描、连接诊断和日志工具。
+- 支持直连、前台重试、蓝牙判死，可调整扫描时长、重试间隔、接管延迟和连接超时。
+- 支持宽屏胶囊 Tab、宽度调整和竖向导航栏。
+- 保留自动和手动更新检测。若只需要直连，可选择 [v1.2 精简版](https://github.com/Nuopi/GWM-BLE-Boost/releases/tag/v1.2)。
+
+模块将部分 connectGatt 调用的 autoConnect 从 true 改为 false，并接管部分蓝牙回调。实际表现受车辆距离、手机系统和客户端版本影响。附近的 GWM 广播可能来自其他车辆，扫描结果不能证明自己的车已连接。
 
 ## 安装
 
-1. 从 [Releases](https://github.com/Nuopi/GWM-BLE-Boost/releases/latest) 下载 GWM-BLE-Boost.apk 并安装。需要 Android 8.0 以上和支持 Xposed API 93 的框架。
-2. 在 Vector 或 LSPosed 启用模块，作用域仅勾选长城汽车。无需授予模块超级用户权限。
-3. 强行停止长城汽车后重新打开。若闪退或连接异常，停用模块并重启长城汽车。直连可能影响离线后自动重连。请保留备用车钥匙。
+1. 下载 GWM-BLE-Boost.apk 安装，可覆盖发布版 v1.2。需要 Android 8.0 以上和支持 Xposed API 93 的框架。
+2. 在 Vector 或 LSPosed 启用模块，作用域只选长城汽车（com.gwm.fusion）。
+3. 强行停止长城汽车后重新打开，再进模块查看连接情况。若闪退或连接异常，请在框架中停用模块并重启长城汽车。请保留备用车钥匙。
 
-尚未确认 OPPO Find X9 Pro 搭配长城汽车 2.2.5 的真机兼容性。请勿在 Issue 中公开车架号、蓝牙地址或账号信息。
+已在模拟器验证覆盖安装和控制面板显示。OPPO Find X9 Pro 搭配长城汽车 2.2.5 的闪退问题尚未完成真机验证。
 
-## 更新和隐私
+## 权限、日志与更新
 
-打开模块页时每 24 小时最多自动检查一次，也可手动检查。模块通过 HTTPS 查询 GitHub Releases 的最新正式版本，GitHub 可见常规网络请求信息。请求不包含车辆数据、账号或日志。发现新版后点击按钮前往发布页，自行选择下载安装。
+扫描可能需要定位和附近设备权限。日志桥无响应时模块会尝试用 su 读取日志，重启应用、导出和清理日志等操作也会调用 su。请按需授权。日志可能包含蓝牙地址和设备名称，导出后请妥善保管，分享前请脱敏。
 
+打开模块页时每 24 小时最多自动查询一次 GitHub Releases，也可手动检查。更新请求不包含车辆数据、账号或日志。发现新版后点击按钮前往发布页下载安装。
 ## 构建
 
 使用 JDK 17、Android SDK Platform 34、Build Tools 34.0.0 和 zip。设置 ANDROID_HOME 后执行：
