@@ -14,7 +14,7 @@ javac -nowarn --release 8 -encoding UTF-8 -cp "$AJ" -d build/stub \
 
 echo "== 2/5 编译模块 =="
 javac -nowarn --release 8 -encoding UTF-8 -cp "$AJ:build/stub" -d build/obj \
-      Hook.java ModuleActivity.java Versions.java
+      Hook.java ModuleActivity.java Versions.java Framework.java
 
 echo "== 3/5 dex（只打模块类，桩类排除）=="
 "$BT/d8" --lib "$AJ" --min-api 26 --output build/dex $(find build/obj -name '*.class')

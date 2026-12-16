@@ -83,8 +83,8 @@ public class ModuleActivity extends Activity {
         idleMs = sp.getInt("idleMs", 5000);
         abortMs = sp.getInt("abortMs", 0);
         tabPillPct = sp.getInt("tabPillPct", 62);
-        tabPillOn = sp.getBoolean("tabPillOn", false);
-        tabRailOn = sp.getBoolean("tabRailOn", false);
+        tabPillOn = sp.getBoolean("navPill132", false);
+        tabRailOn = sp.getBoolean("navRail132", false);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -92,7 +92,7 @@ public class ModuleActivity extends Activity {
         try {
             current = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (android.content.pm.PackageManager.NameNotFoundException e) {
-            current = "1.3.1";
+            current = "1.3.2";
         }
         root.addView(topBar());
 
@@ -168,6 +168,9 @@ public class ModuleActivity extends Activity {
                     i.putExtra("idle", idleMs);
                     i.putExtra("abort", abortMs);
                     i.putExtra("skip", skipOn);
+                    i.putExtra("tabPill", tabPillOn);
+                    i.putExtra("tabRail", tabRailOn);
+                    i.putExtra("tabPillPct", tabPillPct);
                     sendBroadcast(i);
                     toast(skipOn ? "蓝牙判死已开：连上即断 3 次 → 60 秒直接走网络" : "蓝牙判死已关");
                 } catch (Throwable e) { toast("失败: " + e); }
@@ -179,7 +182,9 @@ public class ModuleActivity extends Activity {
         btnTabPill = btn("胶囊Tab: 关", 0xFF1A237E, new Runnable() {
             public void run() {
                 tabPillOn = !tabPillOn;
-                sp.edit().putBoolean("tabPillOn", tabPillOn).apply();
+                if (tabPillOn) tabRailOn = false;
+                sp.edit().putBoolean("navPill132", tabPillOn).putBoolean("navRail132", tabRailOn).apply();
+                runOnUiThread(ModuleActivity.this::showNav);
                 pushCfg();
                 toast(tabPillOn ? "宽屏胶囊 Tab 已开（重新进主界面生效）" : "已恢复原样");
             }
@@ -189,8 +194,9 @@ public class ModuleActivity extends Activity {
             public void run() {
                 tabRailOn = !tabRailOn;
                 if (tabRailOn) tabPillOn = false;      // 两种模式互斥
-                sp.edit().putBoolean("tabRailOn", tabRailOn)
-                        .putBoolean("tabPillOn", tabPillOn).apply();
+                sp.edit().putBoolean("navRail132", tabRailOn)
+                        .putBoolean("navPill132", tabPillOn).apply();
+                runOnUiThread(ModuleActivity.this::showNav);
                 pushCfg();
                 toast(tabRailOn ? "竖向导航栏已开（展开在左 / 折叠在右），重启长城App生效" : "已恢复原样");
             }
@@ -203,7 +209,7 @@ public class ModuleActivity extends Activity {
         ctl.addView(row(
                 btn("导出", 0xFF4527A0, new Runnable() { public void run() { exportLog(); } }),
                 btn("清空日志", 0xFF4527A0, new Runnable() { public void run() { clearLog(); } }),
-                btn("打开LSPosed", 0xFF37474F, new Runnable() { public void run() { openLsposed(); } })));
+                managerButton = btn("打开管理器", 0xFF37474F, () -> runOnUiThread(this::openManager))));
 
         ctl.addView(header("版本更新 · v" + current));
         status = text("打开模块时每 24 小时自动检查一次", 12f, 0xFF80CBC4);
@@ -268,10 +274,13 @@ public class ModuleActivity extends Activity {
             public void run() { cs.scrollTo(0, 0); }
         });
         updateLabels();
+        showNav();
 
         rx = new BroadcastReceiver() {
             public void onReceive(Context c, Intent it) {
                 gotResp = true;
+                active = Framework.identify(it.getStringExtra("framework"));
+                updateManager();
                 final String body = it.getStringExtra("log");
                 final boolean en = it.getBooleanExtra("hookEnabled", true);
                 final boolean rt = it.getBooleanExtra("retryEnabled", true);
@@ -308,6 +317,7 @@ public class ModuleActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        updateManager();
         showPermissions();
         try {
             if (Build.VERSION.SDK_INT >= 33)
@@ -348,7 +358,7 @@ public class ModuleActivity extends Activity {
         title.addView(shortcut);
         l.addView(title);
         TextView s2 = new TextView(this);
-        s2.setText("作用域 " + TARGET + "   ·   LSPosed 模块");
+        frameworkLine = s2;
         s2.setTextColor(0xFF546E7A);
         s2.setTextSize(10.5f);
         l.addView(s2);
@@ -426,7 +436,7 @@ public class ModuleActivity extends Activity {
             public void onStopTrackingTouch(SeekBar sb) {
                 sp.edit().putInt("scanMs", scanMs).putInt("retryMs", retryMs)
                         .putInt("idleMs", idleMs).putInt("abortMs", abortMs)
-                        .putInt("tabPillPct", tabPillPct).putBoolean("tabPillOn", tabPillOn).apply();
+                        .putInt("tabPillPct", tabPillPct).putBoolean("navPill132", tabPillOn).apply();
                 sendCfg(hookOn, retryOn);
             }
         });
@@ -700,6 +710,14 @@ public class ModuleActivity extends Activity {
         setBg(btnEnable, en ? 0xFF1B5E20 : 0xFF2E7D32);
         btnDefault.setText(!en ? "✓ 已是默认" : "恢复默认");
         setBg(btnDefault, !en ? 0xFF3E2723 : 0xFF6D4C41);
+        showNav();
+        btnSkip.setText("蓝牙判死 " + (skipOn ? "开" : "关"));
+        setBg(btnSkip, skipOn ? 0xFF5D4037 : 0xFF37474F);
+        btnRetry.setText("前台重试 " + (rt ? "开" : "关"));
+        setBg(btnRetry, rt ? 0xFF1565C0 : 0xFF37474F);
+    }
+
+    void showNav() {
         if (btnTabRail != null) {
             btnTabRail.setText("竖栏 " + (tabRailOn ? "开" : "关"));
             setBg(btnTabRail, tabRailOn ? 0xFF00695C : 0xFF37474F);
@@ -708,10 +726,6 @@ public class ModuleActivity extends Activity {
             btnTabPill.setText("胶囊Tab " + (tabPillOn ? "开" : "关"));
             setBg(btnTabPill, tabPillOn ? 0xFF283593 : 0xFF37474F);
         }
-        btnSkip.setText("蓝牙判死 " + (skipOn ? "开" : "关"));
-        setBg(btnSkip, skipOn ? 0xFF5D4037 : 0xFF37474F);
-        btnRetry.setText("前台重试 " + (rt ? "开" : "关"));
-        setBg(btnRetry, rt ? 0xFF1565C0 : 0xFF37474F);
     }
 
     void setBg(Button b, int color) {
@@ -740,7 +754,7 @@ public class ModuleActivity extends Activity {
     void noData() {
         tvState.setText("● 无响应");
         tvTitle1.setText("模块未注入或长城 App 未运行");
-        tvTitle2.setText("检查：LSPosed 启用 / 作用域勾选 / 重启长城App");
+        tvTitle2.setText("请检查模块与作用域，再重启长城 App");
         tvDiag.setText("日志: " + LOG);
         logView.setText("");
     }
@@ -794,12 +808,54 @@ public class ModuleActivity extends Activity {
         toast("已停止长城 App，请重新打开");
     }
 
-    void openLsposed() {
-        try {
-            Intent i = getPackageManager().getLaunchIntentForPackage("org.lsposed.manager");
-            if (i != null) { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(i); return; }
-        } catch (Throwable ignored) { }
-        toast("没找到 LSPosed 管理器");
+    private TextView frameworkLine;
+    private Button managerButton;
+    private Framework active;
+    private final java.util.Map<Framework, Intent> managers = new java.util.LinkedHashMap<>();
+
+    private void updateManager() {
+        managers.clear();
+        android.content.pm.PackageManager pm = getPackageManager();
+        for (Framework candidate : Framework.values()) {
+            try {
+                Intent launch = pm.getLaunchIntentForPackage(candidate.pkg);
+                if (launch == null) continue;
+                String label = pm.getApplicationLabel(pm.getApplicationInfo(candidate.pkg, 0)).toString();
+                Framework named = Framework.identify(label);
+                Framework key = named == null ? candidate : named;
+                if (!managers.containsKey(key)) managers.put(key, launch);
+            } catch (android.content.pm.PackageManager.NameNotFoundException | SecurityException ignored) { }
+        }
+        Framework single = managers.size() == 1 ? managers.keySet().iterator().next() : null;
+        String state = active != null ? "已加载 " + active.label
+                : single != null ? "管理器 " + single.label
+                : managers.size() > 1 ? "已安装两个管理器" : "等待框架连接";
+        frameworkLine.setText("作用域 " + TARGET + "  ·  " + state);
+        Framework target = active != null ? active : single;
+        managerButton.setText(target != null ? "打开 " + target.label
+                : managers.size() > 1 ? "选择管理器" : "打开管理器");
+    }
+
+    private void openManager() {
+        updateManager();
+        if (active != null) { launchManager(active); return; }
+        if (managers.size() == 1) { launchManager(managers.keySet().iterator().next()); return; }
+        if (managers.isEmpty()) { launchManager(null); return; }
+        new android.app.AlertDialog.Builder(this).setTitle("选择管理器")
+                .setItems(new String[]{"Vector", "LSPosed"}, (dialog, which) ->
+                        launchManager(which == 0 ? Framework.VECTOR : Framework.LSPOSED)).show();
+    }
+
+    private void launchManager(Framework target) {
+        Intent launch = managers.get(target);
+        if (launch != null) {
+            try { startActivity(launch); return; }
+            catch (android.content.ActivityNotFoundException | SecurityException ignored) { }
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(target == null ? "未找到独立管理器" : target.label + " 管理器")
+                .setMessage("请通过框架通知或桌面快捷方式打开管理器。启用模块后，作用域只选长城汽车，再重启长城汽车并返回此页刷新。")
+                .setPositiveButton("知道了", null).show();
     }
 
     void toast(final String s) {

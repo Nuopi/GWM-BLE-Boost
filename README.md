@@ -2,7 +2,14 @@
 
 适用于长城汽车 Android 客户端的非官方 Xposed 模块。[下载最新 APK](https://github.com/Nuopi/GWM-BLE-Boost/releases/latest)
 
-## v1.3.1 完整版
+## v1.3.2 完整版
+
+- 优先使用长城汽车主进程回传的框架标识，显示「已加载 Vector」或「已加载 LSPosed」。未收到标识时，按可启动的独立管理器显示。仅检测到管理器不能证明模块已加载。
+- 两个管理器同时存在且框架未确定时可手动选择。寄生模式或隐藏管理器没有可用的独立启动入口时，请通过框架通知或快捷方式打开。
+- 新装或从 v1.3.1 及更早版本升级时，胶囊 Tab 和竖栏均默认关闭。手动开启后两者互斥。请先重启长城汽车，待模块显示已连接再修改设置，重启长城汽车使布局生效。
+- Android 12 模拟器使用测试应用和模拟回传验证了管理器识别、选择、启动与开关状态，尚未在真实框架上验证。
+
+### 蓝牙与启动兼容性
 
 - Android 12 及以上分别检查蓝牙扫描和连接权限，点击「扫一次」时申请缺少的权限，允许后自动继续。权限状态可点击进入应用设置。Android 8–11 沿用定位授权流程。
 - 模块手动扫描不推断地理位置，Android 12 及以上使用 neverForLocation，系统可能过滤部分 BLE 广播。详见 [Android 蓝牙权限说明](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions)。
@@ -19,7 +26,7 @@
 
 ## 安装
 
-1. 下载 GWM-BLE-Boost.apk 安装，可覆盖发布版 v1.2 和 v1.3。需要 Android 8.0 以上和支持 Xposed API 93 的框架。
+1. 下载 GWM-BLE-Boost.apk 安装，可覆盖发布版 v1.2、v1.3 和 v1.3.1。需要 Android 8.0 以上和支持 Xposed API 93 的框架。
 2. 在 Vector 或 LSPosed 启用模块，作用域只选长城汽车（com.gwm.fusion）。
 3. 强行停止长城汽车后重新打开，再进模块查看连接情况。若闪退或连接异常，请在框架中停用模块并重启长城汽车。请保留备用车钥匙。
 

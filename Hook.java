@@ -1320,6 +1320,23 @@ public class Hook implements IXposedHookLoadPackage {
 
     // ---------- 2.5 日志桥：把日志主动投递给模块 App（无需 root） ----------
 
+    private static String frameworkName() {
+        try {
+            // Read the runtime value, not a constant inlined from a compile-time stub.
+            Framework framework = Framework.identify((String) XposedBridge.class.getField("TAG").get(null));
+            if (framework != null) return framework.label;
+        } catch (ReflectiveOperationException | RuntimeException ignored) { }
+        return "";
+    }
+
+    private static void addStatus(Intent intent) {
+        intent.putExtra("framework", frameworkName());
+        intent.putExtra("skipEnabled", skipEnabled);
+        intent.putExtra("tabRail", tabRail);
+        intent.putExtra("tabPill", tabPill);
+        intent.putExtra("tabPillPct", tabPillPct);
+    }
+
     void ensureBridge() {
         if (bridgeReady) return;
         try {
@@ -1338,7 +1355,7 @@ public class Hook implements IXposedHookLoadPackage {
                             abortMs = it.getIntExtra("abort", 0);
                             skipEnabled = it.getBooleanExtra("skip", false);
                             tabRail = it.getBooleanExtra("tabRail", false);
-                            tabPill = it.getBooleanExtra("tabPill", false);
+                            tabPill = !tabRail && it.getBooleanExtra("tabPill", false);
                             tabPillPct = it.getIntExtra("tabPillPct", 62);
                             hookEnabled = en;
                             retryEnabled = rt;
@@ -1350,6 +1367,7 @@ public class Hook implements IXposedHookLoadPackage {
                             // 回一个响应，让界面立刻刷新
                             Intent ack = new Intent(ACT_RESP);
                             ack.setPackage(MOD_PKG);
+                            addStatus(ack);
                             ack.putExtra("log", readLogFile(appCtx));
                             ack.putExtra("hookEnabled", hookEnabled);
                             ack.putExtra("retryEnabled", retryEnabled);
@@ -1385,10 +1403,7 @@ public class Hook implements IXposedHookLoadPackage {
                         resp.putExtra("notifies", notifies);
                         resp.putExtra("mtu", mtuNow);
                         resp.putExtra("connected", connected);
-                        resp.putExtra("skipEnabled", skipEnabled);
-                        resp.putExtra("tabRail", tabRail);
-                        resp.putExtra("tabPill", tabPill);
-                        resp.putExtra("tabPillPct", tabPillPct);
+                        addStatus(resp);
                         resp.putExtra("skipLeft", Math.max(0, (skipUntil - SystemClock.elapsedRealtime()) / 1000));
                         resp.putExtra("ts", System.currentTimeMillis());
                         app.sendBroadcast(resp);
@@ -1419,6 +1434,7 @@ public class Hook implements IXposedHookLoadPackage {
             fw.write("idle=" + idle + "\n");
             fw.write("abort=" + abortMs + "\n");
             fw.write("skip=" + (skipEnabled ? 1 : 0) + "\n");
+            fw.write("navigationOptIn=1\n");
             fw.write("tabRail=" + (tabRail ? 1 : 0) + "\n");
             fw.write("tabPill=" + (tabPill ? 1 : 0) + "\n");
             fw.write("tabPillPct=" + tabPillPct + "\n");
@@ -1480,6 +1496,7 @@ public class Hook implements IXposedHookLoadPackage {
     void startWatchdog() {
         Thread t = new Thread(new Runnable() {
             public void run() {
+                readConfig();
                 while (true) {
                     try {
                         Thread.sleep(1000);
@@ -1726,6 +1743,7 @@ public class Hook implements IXposedHookLoadPackage {
             File f = new File(app.getExternalFilesDir(null), "t1_hook.cfg");
             if (!f.exists()) return;
             java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(f));
+            boolean optIn = false, rail = false, pill = false;
             String line;
             while ((line = br.readLine()) != null) {
                 line = line.trim();
@@ -1737,10 +1755,12 @@ public class Hook implements IXposedHookLoadPackage {
                     try { retryIntervalMs = Integer.parseInt(line.substring(14).trim()); } catch (Throwable ignored) { }
                 } else if (line.startsWith("dumpTab=")) {
                     dumpTab = !"0".equals(line.substring(8).trim());
+                } else if (line.equals("navigationOptIn=1")) {
+                    optIn = true;
                 } else if (line.startsWith("tabRail=")) {
-                    tabRail = !"0".equals(line.substring(8).trim());
+                    rail = "1".equals(line.substring(8).trim());
                 } else if (line.startsWith("tabPill=")) {
-                    tabPill = !"0".equals(line.substring(8).trim());
+                    pill = "1".equals(line.substring(8).trim());
                 } else if (line.startsWith("tabPillPct=")) {
                     try { tabPillPct = Integer.parseInt(line.substring(11).trim()); } catch (Throwable ignored) { }
                 } else if (line.startsWith("skip=")) {
@@ -1752,6 +1772,8 @@ public class Hook implements IXposedHookLoadPackage {
                 }
             }
             br.close();
+            tabRail = optIn && rail;
+            tabPill = optIn && !rail && pill;
         } catch (Throwable ignored) { }
     }
 
